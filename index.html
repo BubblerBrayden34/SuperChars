@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>SuperChar AI Interpreter</title>
+  <style>
+    body { background: #222; color: #eee; font-family: monospace; }
+    textarea, input, button { font-family: monospace; font-size: 1em; }
+    #output { background: #111; color: #0f0; padding: 1em; min-height: 3em; white-space: pre-wrap; }
+    #canvas { background: #333; }
+    .flex { display: flex; gap: 1em; }
+    .col { flex-direction: column; }
+  </style>
+</head>
+<body>
+  <h1>SuperChar AI Interpreter</h1>
+  <div class="flex">
+    <div class="col">
+      <textarea id="code" rows="10" cols="60" spellcheck="false">// Example: Run an AI image generator!
+"generateImage" "astronaut cat in space" J
+      </textarea>
+      <div>
+        Input: <input type="text" id="input" size="30" value="">
+        <button id="run">Run</button>
+        <button id="reset">Reset</button>
+      </div>
+      <div id="output"></div>
+    </div>
+    <canvas id="canvas" width="320" height="200"></canvas>
+  </div>
+  <script src="ai_image_helper.js"></script>
+  <script>
+    // --- SuperChar Advanced Interpreter ---
+    class SuperChar {
+      constructor() { this.reset(); }
+      reset() {
+        this.stack = [];
+        this.vars = {};
+        this.labels = {};
+        this.pc = 0;
+        this.code = '';
+        this.callstack = [];
+        this.running = false;
+        this.inputBuffer = [];
+        this.output = '';
+        this.canvas = document.getElementById('canvas');
+        this.ctx = this.canvas.getContext('2d');
+      }
+      setInput(input) { this.inputBuffer = (input || '').split(''); }
+      push(v) { this.stack.push(v); }
+      pop() { return this.stack.length ? this.stack.pop() : 0; }
+      peek() { return this.stack.length ? this.stack[this.stack.length-1] : 0; }
+      print(s) { this.output += s; }
+      clearOutput() { this.output = ''; }
+      clearCanvas() {
+        this.ctx.fillStyle = "#333";
+        this.ctx.fillRect(0,0,this.canvas.width,this.canvas.height);
+      }
+      parseNumber(code, i) {
+        let j = i, negative = false, base = 10, isFloat = false;
+        if(code[j]==='_') { negative = true; j++; }
+        if(code[j]==='$') { base=16; j++; }
+        else if(code.slice(j,j+2)==='0x') { base=16; j+=2; }
+        else if(code.slice(j,j+2)==='0b') { base=2; j+=2; }
+        let start = j, dotSeen = false;
+        while(j<code.length && (
+            (base===10 && (/[0-9.]/.test(code[j]))) ||
+            (base===16 && /[0-9a-fA-F]/.test(code[j])) ||
+            (base===2 && /[01]/.test(code[j]))
+          )) {
+          if(code[j]==='.') { if(dotSeen) break; dotSeen=true; isFloat=true; }
+          j++;
+        }
+        if(j===start) return [null,i];
+        let tok = code.slice(i,j);
+        let num = 0;
+        if(base===10) num = isFloat ? parseFloat((negative?'-':'')+code.slice(start,j)) : parseInt((negative?'-':'')+code.slice(start,j),10);
+        else num = parseInt((negative?'-':'')+code.slice(start,j),base);
+        return [num, j];
+      }
+      run(code, input) {
+        this.reset();
+        this.code = code;
+        this.setInput(input);
+        for(let i=0; i<code.length; ++i) {
+          if(code[i]===':' && /[a-zA-Z_]/.test(code[i+1]||'')) {
+            this.labels[code[i+1]] = i+2;
+          }
+        }
+        this.pc = 0;
+        this.running = true;
+        while(this.pc < code.length && this.running) {
+          let c = code[this.pc];
+          if(/\s/.test(c)) { this.pc++; continue; }
+          if(c==='|') { while(this.pc<code.length && code[this.pc]!=='\n') this.pc++; continue; }
+          if( (c>='0' && c<='9') || c==='_' || c==='$' || code.slice(this.pc,this.pc+2)==='0x' || code.slice(this.pc,this.pc+2)==='0b') {
+            let [num, nptr] = this.parseNumber(code, this.pc);
+            if(num!==null) {this.push(num); this.pc = nptr; continue;}
+          }
+          if(c==='"') {
+            this.pc++;
+            let arr = [];
+            while(this.pc<code.length && code[this.pc]!=='"') {
+              arr.push(code.charCodeAt(this.pc));
+              this.pc++;
+            }
+            this.push(arr);
+            this.pc++;
+            continue;
+          }
+          if(c==="'" && code[this.pc+1]) {
+            this.push(code.charCodeAt(this.pc+1));
+            this.pc+=2;
+            continue;
+          }
+          if(c===':') { while(this.pc<code.length && code[this.pc]!=='\n' && code[this.pc]!=='\r' && code[this.pc]!==';') this.pc++; this.pc++; continue; }
+          if(/[a-zA-Z_]/.test(c) && code[this.pc+1]==="'") {
+            let fname = c;
+            if(this.labels[fname]!==undefined) {
+              this.callstack.push(this.pc+2);
+              this.pc = this.labels[fname];
+              continue;
+            }
+            this.pc+=2;
+            continue;
+          }
+          if(c===';') { this.pc = this.callstack.pop()||code.length; continue; }
+          if(/[a-zA-Z_]/.test(c) && code[this.pc+1]==='$') {
+            this.vars[c] = this.pop();
+            this.pc+=2;
+            continue;
+          }
+          if(/[a-zA-Z_]/.test(c) && code[this.pc+1]==='&') {
+            this.push(this.vars[c]||0);
+            this.pc+=2;
+            continue;
+          }
+          if(/[a-zA-Z_]/.test(c)) {
+            this.push(this.vars[c]||0);
+            this.pc++;
+            continue;
+          }
+          if(c==='D') { this.push(this.peek()); this.pc++; continue; }
+          if(c==='X') { let a=this.pop(),b=this.pop(); this.push(a); this.push(b); this.pc++; continue; }
+          if(c==='R') { let a=this.pop(),b=this.pop(),d=this.pop(); this.push(a); this.push(d); this.push(b); this.pc++; continue; }
+          if(c==='#') { this.pop(); this.pc++; continue; }
+          if(c==='P') { let n=this.pop(); this.push(this.stack[this.stack.length-1-n]||0); this.pc++; continue; }
+          if(c==='+') { let a=this.pop(),b=this.pop(); this.push(b+a); this.pc++; continue; }
+          if(c==='-') { let a=this.pop(),b=this.pop(); this.push(b-a); this.pc++; continue; }
+          if(c==='*') { let a=this.pop(),b=this.pop(); this.push(b*a); this.pc++; continue; }
+          if(c==='/') { let a=this.pop(),b=this.pop(); this.push(Math.trunc(b/a)); this.pc++; continue; }
+          if(c==='%') { let a=this.pop(),b=this.pop(); this.push(b%a); this.pc++; continue; }
+          if(c==='^') { let a=this.pop(),b=this.pop(); this.push(Math.pow(b,a)); this.pc++; continue; }
+          if(c==='=') { let a=this.pop(),b=this.pop(); this.push(b===a?1:0); this.pc++; continue; }
+          if(c==='<') { let a=this.pop(),b=this.pop(); this.push(b<a?1:0); this.pc++; continue; }
+          if(c=='>') { let a=this.pop(),b=this.pop(); this.push(b>a?1:0); this.pc++; continue; }
+          if(c==='!') { let a=this.pop();
+            if(Array.isArray(a)) this.print(a.map(x=>String.fromCharCode(x)).join(''));
+            else this.print(a.toString());
+            this.pc++; continue;
+          }
+          if(c==='~') { let a=this.pop();
+            if(Array.isArray(a)) this.print(a.map(x=>String.fromCharCode(x)).join(''));
+            else this.print(String.fromCharCode(a));
+            this.pc++; continue;
+          }
+          if(c==='&') { let a=this.pop(),b=this.pop(); this.push(b&a); this.pc++; continue; }
+          if(c==='|') { let a=this.pop(),b=this.pop(); this.push(b|a); this.pc++; continue; }
+          if(c==='N') { let a=this.pop(); this.push(~a); this.pc++; continue; }
+          if(c==='(') {
+            let arr = [];
+            this.pc++;
+            while(this.pc<code.length && code[this.pc]!==')') {
+              if(/\s/.test(code[this.pc])) { this.pc++; continue; }
+              let [num, nptr] = this.parseNumber(code, this.pc);
+              if(num!==null) { arr.push(num); this.pc = nptr; continue; }
+              if(code[this.pc]==='"') {
+                this.pc++;
+                while(this.pc<code.length && code[this.pc]!=='"') {
+                  arr.push(code.charCodeAt(this.pc));
+                  this.pc++;
+                }
+                this.pc++; continue;
+              }
+              if(code[this.pc]==="'") {
+                arr.push(code.charCodeAt(code[this.pc+1]));
+                this.pc+=2; continue;
+              }
+              if(/[a-zA-Z_]/.test(code[this.pc])) {
+                arr.push(this.vars[code[this.pc]]||0);
+                this.pc++; continue;
+              }
+              this.pc++;
+            }
+            this.pc++;
+            this.push(arr);
+            continue;
+          }
+          if(c==='i') {
+            let idx = this.pop(), arr = this.pop();
+            if(Array.isArray(arr)) this.push(arr[idx]|0);
+            else if(arr && typeof arr==='object') this.push(arr[idx]);
+            else this.push(0);
+            this.pc++;
+            continue;
+          }
+          if(c==='s') {
+            let val = this.pop(), idx = this.pop(), arr = this.pop();
+            if(Array.isArray(arr)) arr[idx]=val;
+            else if(arr && typeof arr==='object') arr[idx]=val;
+            this.push(arr);
+            this.pc++;
+            continue;
+          }
+          if(c==='[') {
+            let cond = this.pop();
+            let depth = 1, j=this.pc+1;
+            if(!cond) {
+              while(j<code.length && depth) {
+                if(code[j]==='[') depth++;
+                else if(code[j]===']') depth--;
+                j++;
+              }
+              this.pc = j;
+              continue;
+            } else { this.pc++; continue; }
+          }
+          if(c===']') { this.pc++; continue; }
+          if(c==='{') {
+            let cond = this.pop();
+            let depth = 1, j=this.pc+1;
+            if(cond) { this.pc++; continue; }
+            while(j<code.length && depth) {
+              if(code[j]==='{') depth++;
+              else if(code[j]==='}') depth--;
+              j++;
+            }
+            this.pc = j;
+            continue;
+          }
+          if(c==='}') { this.pc++; continue; }
+          if(c==='?') {
+            if(this.inputBuffer.length) {
+              let s = '';
+              while(this.inputBuffer.length && /\d/.test(this.inputBuffer[0])) s+=this.inputBuffer.shift();
+              this.push(parseInt(s||'0',10));
+            } else {
+              let v = prompt('Input number:');
+              this.push(parseInt(v||'0',10));
+            }
+            this.pc++;
+            continue;
+          }
+          if(c==='@') {
+            if(this.inputBuffer.length) {
+              let ch = this.inputBuffer.shift();
+              this.push(ch.charCodeAt(0));
+            } else {
+              let v = prompt('Input char:');
+              this.push((v||' ')[0].charCodeAt(0));
+            }
+            this.pc++;
+            continue;
+          }
+          if(c==='.'){ this.print('\n['+this.stack.map(x=>Array.isArray(x)?JSON.stringify(x):x).join(', ')+']\n'); this.pc++; continue; }
+          if(c===',') {
+            let s = Object.keys(this.vars).map(k=>k+':'+this.vars[k]).join(' ');
+            this.print('\n'+s+'\n');
+            this.pc++; continue;
+          }
+          if(c==='c') { this.clearCanvas(); this.pc++; continue; }
+          if(c==='g') {
+            let id=this.pop(),x=this.pop(),y=this.pop();
+            this.ctx.fillStyle = "#0f0";
+            this.ctx.fillRect(x,y,8,8);
+            this.pc++;
+            continue;
+          }
+          if(c==='r') {
+            let max = this.pop();
+            this.push(Math.floor(Math.random()*max));
+            this.pc++;
+            continue;
+          }
+          if(c==='z') { this.pc++; continue; }
+          // Single-char JS call: J
+          if(c==='J') {
+            let arg = this.pop();
+            let fnArr = this.pop();
+            let fn = Array.isArray(fnArr) ? String.fromCharCode(...fnArr) : '';
+            let argStr = Array.isArray(arg) ? String.fromCharCode(...arg) : '';
+            if (window.SC_JS && typeof window.SC_JS[fn] === "function") {
+              window.SC_JS[fn](argStr);
+            } else {
+              alert("No such JS fn: " + fn);
+            }
+            this.pc++;
+            continue;
+          }
+          this.pc++;
+        }
+        return this.output;
+      }
+    }
+    let interpreter = new SuperChar();
+    let codeElem = document.getElementById('code');
+    let inputElem = document.getElementById('input');
+    let outputElem = document.getElementById('output');
+    let runBtn = document.getElementById('run');
+    let resetBtn = document.getElementById('reset');
+    runBtn.onclick = function() {
+      let code = codeElem.value;
+      let input = inputElem.value;
+      outputElem.textContent = interpreter.run(code, input);
+    };
+    resetBtn.onclick = function() {
+      interpreter.reset();
+      outputElem.textContent = '';
+      interpreter.clearCanvas();
+    };
+    interpreter.clearCanvas();
+  </script>
+</body>
+</html>
